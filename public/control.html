@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/app.ico" type="image/x-icon">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台词上屏 · 魔女审判</title>
+<link rel="stylesheet" href="/control.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="dot" id="statusDot" title="连接状态"></span>
+    <span class="title">台词上屏 · 魔女审判</span>
+    <span class="sub">galgame 台词框 · 直播姬</span>
+  </div>
+  <div class="top-actions">
+    <button class="ghost" id="btnTopmost" title="让这个窗口一直浮在最前面">置顶</button>
+    <button class="ghost" id="btnSaveCfg">保存配置</button>
+    <select class="cfg-select" id="cfgSelect" title="加载已保存的配置"><option value="">加载配置…</option></select>
+    <button class="primary" id="btnCopy" title="复制叠加层地址，并查看直播姬 / OBS 的添加方法">复制地址</button>
+    <button class="ghost danger" id="btnQuit">退出</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage-col">
+    <div class="preview-wrap" id="previewWrap">
+      <iframe id="preview" src="/overlay?preview=1" scrolling="no" title="预览"></iframe>
+    </div>
+
+    <div class="composer">
+      <textarea id="composer" rows="3" spellcheck="false"
+        placeholder="输入台词…  Enter 发送 · Shift+Enter 换行"></textarea>
+      <div class="composer-bar">
+        <span class="count" id="charCount">0 字</span>
+        <span class="grow"></span>
+        <button class="ghost" id="btnRewrite">重写</button>
+        <button class="ghost" id="btnReplay">重播</button>
+        <button class="ghost" id="btnClear">清空</button>
+        <button class="primary" id="btnSend">发送</button>
+      </div>
+    </div>
+
+    <p class="tip">
+      直播姬 → 添加来源 → <b>浏览器</b>，地址填 <code id="overlayUrl"></code>，
+      分辨率 1920×1080，勾选「透明背景」。
+    </p>
+  </section>
+
+  <aside class="side">
+
+    <details>
+      <summary>文字<label class="sum-toggle" title="显示文字"><input type="checkbox" data-path="showText"><span>显示</span></label></summary>
+      <div class="body">
+        <div class="field">
+          <span class="k">字体</span>
+          <span class="v">
+            <input type="text" data-path="font.family" spellcheck="false" placeholder="输入字体名，或点右侧选择">
+            <button type="button" class="picker-btn" id="fontPick" title="选择系统字体">▾</button>
+          </span>
+        </div>
+
+        <label class="field">
+          <span class="k">字号</span>
+          <span class="v"><input type="range" data-path="font.size" min="16" max="90" step="1"></span>
+          <output data-for="font.size"></output>
+        </label>
+
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="fit.enabled"><span>按每行字数自动定字号</span></span>
+        </label>
+        <label class="field">
+          <span class="k">每行字数</span>
+          <span class="v"><input type="range" data-path="fit.chars" min="10" max="80" step="1"></span>
+          <output data-for="fit.chars"></output>
+        </label>
+        <div class="note" id="fitHint">开启后按对话框宽度自动计算字号</div>
+
+        <label class="field">
+          <span class="k">粗细</span>
+          <span class="v">
+            <select data-path="font.weight">
+              <option value="300">细 300</option>
+              <option value="400">常规 400</option>
+              <option value="500">中等 500</option>
+              <option value="600">半粗 600</option>
+              <option value="700">粗 700</option>
+              <option value="800">特粗 800</option>
+            </select>
+          </span>
+        </label>
+
+        <label class="field">
+          <span class="k">字色</span>
+          <span class="v"><input type="color" data-path="font.color">
+            <input class="alpha" type="range" data-path="font.colorAlpha" min="0" max="1" step="0.01"></span>
+          <output data-for="font.colorAlpha" data-fmt="pct"></output>
+        </label>
+
+        <label class="field">
+          <span class="k">对齐</span>
+          <span class="v">
+            <select data-path="font.align">
+              <option value="left">左对齐</option>
+              <option value="center">居中</option>
+              <option value="right">右对齐</option>
+              <option value="justify">两端对齐</option>
+            </select>
+          </span>
+        </label>
+
+        <label class="field">
+          <span class="k">垂直对齐</span>
+          <span class="v">
+            <select data-path="box.valign">
+              <option value="top">靠上</option>
+              <option value="middle">居中</option>
+              <option value="bottom">靠下</option>
+            </select>
+          </span>
+        </label>
+
+        <label class="field">
+          <span class="k">字间距</span>
+          <span class="v"><input type="range" data-path="font.letterSpacing" min="0" max="12" step="0.5"></span>
+          <output data-for="font.letterSpacing"></output>
+        </label>
+
+        <label class="field">
+          <span class="k">行高</span>
+          <span class="v"><input type="range" data-path="font.lineHeight" min="1.2" max="2.6" step="0.05"></span>
+          <output data-for="font.lineHeight"></output>
+        </label>
+
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="font.italic"><span>斜体</span></span>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>描边与阴影</summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">描边</span>
+          <span class="v"><input type="range" data-path="font.stroke.width" min="0" max="10" step="0.5"></span>
+          <output data-for="font.stroke.width"></output>
+        </label>
+        <label class="field">
+          <span class="k">描边色</span>
+          <span class="v"><input type="color" data-path="font.stroke.color">
+            <input class="alpha" type="range" data-path="font.stroke.alpha" min="0" max="1" step="0.01"></span>
+          <output data-for="font.stroke.alpha" data-fmt="pct"></output>
+        </label>
+
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="font.shadow.enabled"><span>启用阴影</span></span>
+        </label>
+        <label class="field">
+          <span class="k">偏移 X</span>
+          <span class="v"><input type="range" data-path="font.shadow.x" min="-20" max="20" step="1"></span>
+          <output data-for="font.shadow.x"></output>
+        </label>
+        <label class="field">
+          <span class="k">偏移 Y</span>
+          <span class="v"><input type="range" data-path="font.shadow.y" min="-20" max="20" step="1"></span>
+          <output data-for="font.shadow.y"></output>
+        </label>
+        <label class="field">
+          <span class="k">模糊</span>
+          <span class="v"><input type="range" data-path="font.shadow.blur" min="0" max="40" step="1"></span>
+          <output data-for="font.shadow.blur"></output>
+        </label>
+        <label class="field">
+          <span class="k">扩散</span>
+          <span class="v"><input type="range" data-path="font.shadow.spread" min="0" max="20" step="0.5"></span>
+          <output data-for="font.shadow.spread"></output>
+        </label>
+        <label class="field">
+          <span class="k">阴影色</span>
+          <span class="v"><input type="color" data-path="font.shadow.color">
+            <input class="alpha" type="range" data-path="font.shadow.alpha" min="0" max="1" step="0.01"></span>
+          <output data-for="font.shadow.alpha" data-fmt="pct"></output>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>对话框<label class="sum-toggle" title="显示对话框"><input type="checkbox" data-path="box.show"><span>显示</span></label></summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">宽度</span>
+          <span class="v"><input type="range" data-path="box.widthPct" min="40" max="100" step="1"></span>
+          <output data-for="box.widthPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">高度</span>
+          <span class="v"><input type="range" data-path="box.heightPct" min="10" max="50" step="1"></span>
+          <output data-for="box.heightPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">圆角</span>
+          <span class="v"><input type="range" data-path="box.radius" min="0" max="60" step="1"></span>
+          <output data-for="box.radius"></output>
+        </label>
+        <label class="field">
+          <span class="k">底色</span>
+          <span class="v"><input type="color" data-path="box.bg">
+            <input class="alpha" type="range" data-path="box.bgAlpha" min="0" max="1" step="0.01"></span>
+          <output data-for="box.bgAlpha" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">边框</span>
+          <span class="v"><input type="range" data-path="box.borderWidth" min="0" max="8" step="0.5"></span>
+          <output data-for="box.borderWidth"></output>
+        </label>
+        <label class="field">
+          <span class="k">边框色</span>
+          <span class="v"><input type="color" data-path="box.borderColor">
+            <input class="alpha" type="range" data-path="box.borderAlpha" min="0" max="1" step="0.01"></span>
+          <output data-for="box.borderAlpha" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">横向内边距</span>
+          <span class="v"><input type="range" data-path="box.padX" min="0" max="120" step="2"></span>
+          <output data-for="box.padX"></output>
+        </label>
+        <label class="field">
+          <span class="k">纵向内边距</span>
+          <span class="v"><input type="range" data-path="box.padY" min="0" max="100" step="2"></span>
+          <output data-for="box.padY"></output>
+        </label>
+        <label class="field">
+          <span class="k">整体透明</span>
+          <span class="v"><input type="range" data-path="box.opacity" data-invert="1" min="0" max="1" step="0.01"></span>
+          <output data-for="box.opacity" data-invert="1" data-fmt="pct"></output>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>名字牌<label class="sum-toggle" title="显示名字牌"><input type="checkbox" data-path="name.show"><span>显示</span></label></summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">姓氏</span>
+          <span class="v"><input type="text" data-path="name.surname" spellcheck="false" maxlength="8" placeholder="如 樱羽"></span>
+        </label>
+        <label class="field">
+          <span class="k">名字</span>
+          <span class="v"><input type="text" data-path="name.given" spellcheck="false" maxlength="12" placeholder="如 艾玛"></span>
+        </label>
+        <label class="field">
+          <span class="k">字号</span>
+          <span class="v"><input type="range" data-path="name.size" min="20" max="90" step="1"></span>
+          <output data-for="name.size"></output>
+        </label>
+        <label class="field">
+          <span class="k">首字颜色</span>
+          <span class="v"><input type="color" data-path="name.accent"></span>
+        </label>
+        <label class="field">
+          <span class="k">字色</span>
+          <span class="v"><input type="color" data-path="name.color"></span>
+        </label>
+        <label class="field">
+          <span class="k">描边</span>
+          <span class="v"><input type="range" data-path="name.stroke.width" min="0" max="12" step="0.5">
+            <input type="color" data-path="name.stroke.color">
+            <input class="alpha" type="range" data-path="name.stroke.alpha" min="0" max="1" step="0.01"></span>
+          <output data-for="name.stroke.width"></output>
+        </label>
+        <label class="field">
+          <span class="k">阴影</span>
+          <span class="v"><input type="checkbox" data-path="name.shadow.enabled"><span class="hint">开</span></span>
+        </label>
+        <label class="field">
+          <span class="k">偏移 X</span>
+          <span class="v"><input type="range" data-path="name.shadow.x" min="-20" max="20" step="1"></span>
+          <output data-for="name.shadow.x"></output>
+        </label>
+        <label class="field">
+          <span class="k">偏移 Y</span>
+          <span class="v"><input type="range" data-path="name.shadow.y" min="-20" max="20" step="1"></span>
+          <output data-for="name.shadow.y"></output>
+        </label>
+        <label class="field">
+          <span class="k">模糊</span>
+          <span class="v"><input type="range" data-path="name.shadow.blur" min="0" max="30" step="1"></span>
+          <output data-for="name.shadow.blur"></output>
+        </label>
+        <label class="field">
+          <span class="k">阴影色</span>
+          <span class="v"><input type="color" data-path="name.shadow.color">
+            <input class="alpha" type="range" data-path="name.shadow.alpha" min="0" max="1" step="0.01"></span>
+          <output data-for="name.shadow.alpha" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">底色</span>
+          <span class="v"><input type="color" data-path="name.bg">
+            <input class="alpha" type="range" data-path="name.bgAlpha" min="0" max="1" step="0.01"></span>
+          <output data-for="name.bgAlpha" data-fmt="pct"></output>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>立绘1<label class="sum-toggle" title="显示立绘1"><input type="checkbox" data-path="portrait.enabled"><span>显示</span></label></summary>
+      <div class="body">
+        <button type="button" class="ghost wide" id="btnOpenPortraits">打开立绘目录</button>
+        <label class="field">
+          <span class="k">角色</span>
+          <span class="v"><select data-path="portraitSet" id="portraitSetSel"></select></span>
+        </label>
+        <label class="field">
+          <span class="k">层级</span>
+          <span class="v">
+            <select data-path="portrait.z">
+              <option value="-2">-2（最底）</option>
+              <option value="-1">-1（对话框下）</option>
+              <option value="1">+1（对话框上）</option>
+              <option value="2">+2（最上）</option>
+            </select>
+          </span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="portrait.smartLock"><span>立绘位置智能锁定</span><span class="hint">（如果立绘切换没有对齐，可尝试打开）</span></span>
+        </label>
+        <div id="lockAlignRow" hidden>
+          <label class="field">
+            <span class="k">锁定对齐</span>
+            <span class="v">
+              <select data-path="portrait.lockAlign">
+                <option value="center">可见部分中间</option>
+                <option value="left">可见部分左侧</option>
+                <option value="right">可见部分右侧</option>
+              </select>
+            </span>
+          </label>
+        </div>
+        <label class="field">
+          <span class="k">缩放</span>
+          <span class="v"><input type="range" data-path="portrait.heightPct" min="20" max="100" step="1"></span>
+          <output data-for="portrait.heightPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">不透明度</span>
+          <span class="v"><input type="range" data-path="portrait.opacity" min="0" max="1" step="0.01"></span>
+          <output data-for="portrait.opacity" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">切换时长</span>
+          <span class="v"><input type="range" data-path="portrait.fade" min="0" max="800" step="10"></span>
+          <output data-for="portrait.fade" data-suffix="ms"></output>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="portrait.hop"><span>切换表情时跳跃一下</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="portrait.mirror"><span>水平翻转</span></span>
+        </label>
+        <div class="note">位置直接在预览里拖动。缩放 100% = 画面高度的 2 倍。图片放在 public/portraits/：&lt;表情名&gt;.gif 或 .png（同名时优先 gif），GIF 支持透明底、单次播放不循环。</div>
+      </div>
+    </details>
+
+    <details>
+      <summary>立绘2<label class="sum-toggle" title="显示立绘2"><input type="checkbox" data-path="portrait2.enabled"><span>显示</span></label></summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">层级</span>
+          <span class="v">
+            <select data-path="portrait2.z">
+              <option value="-2">-2（最底）</option>
+              <option value="-1">-1（对话框下）</option>
+              <option value="1">+1（对话框上）</option>
+              <option value="2">+2（最上）</option>
+            </select>
+          </span>
+        </label>
+        <label class="field">
+          <span class="k">缩放</span>
+          <span class="v"><input type="range" data-path="portrait2.heightPct" min="20" max="100" step="1"></span>
+          <output data-for="portrait2.heightPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">不透明度</span>
+          <span class="v"><input type="range" data-path="portrait2.opacity" min="0" max="1" step="0.01"></span>
+          <output data-for="portrait2.opacity" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">切换时长</span>
+          <span class="v"><input type="range" data-path="portrait2.fade" min="0" max="800" step="10"></span>
+          <output data-for="portrait2.fade" data-suffix="ms"></output>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="portrait2.hop"><span>切换表情时跳跃一下</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="portrait2.mirror"><span>水平翻转</span></span>
+        </label>
+        <div class="note">表情图片跟随立绘1；缩放、位置、透明度、水平翻转、切换时长、跳跃都独立。</div>
+      </div>
+    </details>
+
+    <details>
+      <summary>表情规则</summary>
+      <div class="body">
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" id="ruleEndFirst"><span>句尾优先（同一句里出现多个字段时，按结尾的那个判断）</span></span>
+        </label>
+        <div id="ruleList" class="rule-list"></div>
+        <button type="button" class="ghost" id="btnAddRule">+ 添加规则</button>
+        <div class="note">字段按字面匹配，同一位置取更长的字段（所以「！！！」会优先于「！」）。表情名对应 public/portraits/&lt;表情名&gt;.gif 或 .png，平静/微笑/疑惑/惊讶 是内置图。</div>
+      </div>
+    </details>
+
+    <details>
+      <summary>位置</summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">整体缩放</span>
+          <span class="v"><input type="range" data-path="scale" min="0.5" max="1" step="0.01"></span>
+          <output data-for="scale" data-fmt="pct"></output>
+        </label>
+        <div class="note">对话框的位置直接在预览里拖动（上一句堆叠会跟着一起走）。</div>
+      </div>
+    </details>
+
+    <details>
+      <summary>上一句堆叠<label class="sum-toggle" title="显示上一句堆叠"><input type="checkbox" data-path="stack.enabled"><span>显示</span></label></summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">数量</span>
+          <span class="v"><input type="range" data-path="stack.max" min="2" max="5" step="1"></span>
+          <output data-for="stack.max"></output>
+        </label>
+        <label class="field">
+          <span class="k">逐层缩小</span>
+          <span class="v"><input type="range" data-path="stack.shrink" min="0" max="30" step="1"></span>
+          <output data-for="stack.shrink" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">纵向间距</span>
+          <span class="v"><input type="range" data-path="stack.stepY" min="10" max="200" step="2"></span>
+          <output data-for="stack.stepY"></output>
+        </label>
+        <label class="field">
+          <span class="k">横向偏移</span>
+          <span class="v"><input type="range" data-path="stack.stepX" min="-100" max="100" step="1"></span>
+          <output data-for="stack.stepX"></output>
+        </label>
+        <label class="field">
+          <span class="k">不透明度</span>
+          <span class="v"><input type="range" data-path="stack.opacity" min="0" max="1" step="0.01"></span>
+          <output data-for="stack.opacity" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">后仰角度</span>
+          <span class="v"><input type="range" data-path="stack.tilt" min="0" max="60" step="1"></span>
+          <output data-for="stack.tilt" data-suffix="°"></output>
+        </label>
+        <label class="field">
+          <span class="k">窗口宽度</span>
+          <span class="v"><input type="range" data-path="stack.widthPct" min="30" max="140" step="1"></span>
+          <output data-for="stack.widthPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">窗口高度</span>
+          <span class="v"><input type="range" data-path="stack.heightPct" min="30" max="140" step="1"></span>
+          <output data-for="stack.heightPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">字号</span>
+          <span class="v"><input type="range" data-path="stack.fontPct" min="40" max="160" step="5"></span>
+          <output data-for="stack.fontPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">动画时长</span>
+          <span class="v"><input type="range" data-path="stack.duration" min="80" max="800" step="10"></span>
+          <output data-for="stack.duration" data-suffix="ms"></output>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>历史对话<label class="sum-toggle" title="显示历史对话"><input type="checkbox" data-path="historyCfg.enabled"><span>显示</span></label></summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">数量</span>
+          <span class="v"><input type="range" data-path="historyCfg.count" min="1" max="10" step="1"></span>
+          <output data-for="historyCfg.count"></output>
+        </label>
+
+        <label class="field">
+          <span class="k">宽度</span>
+          <span class="v"><input type="range" data-path="historyCfg.widthPct" min="15" max="90" step="1"></span>
+          <output data-for="historyCfg.widthPct" data-suffix="%"></output>
+        </label>
+        <label class="field">
+          <span class="k">最大高度</span>
+          <span class="v"><input type="range" data-path="historyCfg.maxHeightPct" min="10" max="90" step="1"></span>
+          <output data-for="historyCfg.maxHeightPct" data-suffix="%"></output>
+        </label>
+        <div class="note">位置直接在预览里拖动。</div>
+
+        <div class="field">
+          <span class="k">字体</span>
+          <span class="v">
+            <input type="text" data-path="historyCfg.font.family" spellcheck="false">
+            <button type="button" class="picker-btn" id="historyFontPick" title="选择系统字体">▾</button>
+          </span>
+        </div>
+        <label class="field">
+          <span class="k">字号</span>
+          <span class="v"><input type="range" data-path="historyCfg.font.size" min="12" max="60" step="1"></span>
+          <output data-for="historyCfg.font.size"></output>
+        </label>
+        <label class="field">
+          <span class="k">字色</span>
+          <span class="v"><input type="color" data-path="historyCfg.font.color">
+            <input class="alpha" type="range" data-path="historyCfg.font.colorAlpha" min="0" max="1" step="0.01"></span>
+          <output data-for="historyCfg.font.colorAlpha" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">描边</span>
+          <span class="v"><input type="range" data-path="historyCfg.font.stroke.width" min="0" max="10" step="0.5"></span>
+          <output data-for="historyCfg.font.stroke.width"></output>
+        </label>
+        <label class="field">
+          <span class="k">描边色</span>
+          <span class="v"><input type="color" data-path="historyCfg.font.stroke.color">
+            <input class="alpha" type="range" data-path="historyCfg.font.stroke.alpha" min="0" max="1" step="0.01"></span>
+          <output data-for="historyCfg.font.stroke.alpha" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">行高</span>
+          <span class="v"><input type="range" data-path="historyCfg.font.lineHeight" min="1.1" max="2.2" step="0.05"></span>
+          <output data-for="historyCfg.font.lineHeight"></output>
+        </label>
+        <label class="field">
+          <span class="k">行间距</span>
+          <span class="v"><input type="range" data-path="historyCfg.gap" min="0" max="30" step="1"></span>
+          <output data-for="historyCfg.gap"></output>
+        </label>
+
+        <label class="field">
+          <span class="k">底色</span>
+          <span class="v"><input type="color" data-path="historyCfg.box.bg">
+            <input class="alpha" type="range" data-path="historyCfg.box.bgAlpha" min="0" max="1" step="0.01"></span>
+          <output data-for="historyCfg.box.bgAlpha" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">圆角</span>
+          <span class="v"><input type="range" data-path="historyCfg.box.radius" min="0" max="40" step="1"></span>
+          <output data-for="historyCfg.box.radius"></output>
+        </label>
+        <label class="field">
+          <span class="k">横向内边距</span>
+          <span class="v"><input type="range" data-path="historyCfg.box.padX" min="0" max="60" step="1"></span>
+          <output data-for="historyCfg.box.padX"></output>
+        </label>
+        <label class="field">
+          <span class="k">纵向内边距</span>
+          <span class="v"><input type="range" data-path="historyCfg.box.padY" min="0" max="60" step="1"></span>
+          <output data-for="historyCfg.box.padY"></output>
+        </label>
+        <label class="field">
+          <span class="k">不透明度</span>
+          <span class="v"><input type="range" data-path="historyCfg.box.opacity" min="0" max="1" step="0.01"></span>
+          <output data-for="historyCfg.box.opacity" data-fmt="pct"></output>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>节奏</summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">逐字速度</span>
+          <span class="v"><input type="range" data-path="typing.speed" min="10" max="150" step="5"></span>
+          <output data-for="typing.speed" data-suffix="ms"></output>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="typing.pauseEnabled"><span>标点处停顿</span></span>
+        </label>
+        <label class="field">
+          <span class="k">停顿时长</span>
+          <span class="v"><input type="range" data-path="typing.pause" min="0" max="400" step="10"></span>
+          <output data-for="typing.pause" data-suffix="ms"></output>
+        </label>
+      </div>
+    </details>
+
+    <details>
+      <summary>声音<label class="sum-toggle" title="启用电子音"><input type="checkbox" data-path="voice.enabled"><span>启用</span></label></summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">音色</span>
+          <span class="v">
+            <select data-path="voice.tone">
+              <option value="soft">柔和（木琴）</option>
+              <option value="glass">清亮（水晶）</option>
+              <option value="box">圆润（八音盒）</option>
+              <option value="drop">轻巧（水滴）</option>
+              <option value="square">电子（原味）</option>
+            </select>
+          </span>
+        </label>
+        <label class="field">
+          <span class="k">音高</span>
+          <span class="v"><input type="range" data-path="voice.pitch" min="80" max="600" step="1"></span>
+          <output data-for="voice.pitch" data-suffix="Hz"></output>
+        </label>
+        <label class="field">
+          <span class="k">亮度</span>
+          <span class="v"><input type="range" data-path="voice.timbre" min="200" max="8000" step="50"></span>
+          <output data-for="voice.timbre" data-suffix="Hz"></output>
+        </label>
+        <label class="field">
+          <span class="k">音量</span>
+          <span class="v"><input type="range" data-path="voice.volume" min="0" max="1" step="0.01"></span>
+          <output data-for="voice.volume" data-fmt="pct"></output>
+        </label>
+        <label class="field">
+          <span class="k">每声长度</span>
+          <span class="v"><input type="range" data-path="voice.len" min="30" max="250" step="5"></span>
+          <output data-for="voice.len" data-suffix="ms"></output>
+        </label>
+        <label class="field">
+          <span class="k">每几个字</span>
+          <span class="v"><input type="range" data-path="voice.every" min="1" max="5" step="1"></span>
+          <output data-for="voice.every" data-suffix=" 字/声"></output>
+        </label>
+        <button type="button" class="ghost" id="btnVoiceTest">试听</button>
+        <div class="note">发送台词的那一刻，按字数一次播出一串短音（不跟随逐字显示）。例如 15 个字、每 3 字一声 → 连响 5 声。声音只在控制台窗口播放；音色越往右越亮。</div>
+      </div>
+    </details>
+
+    <details>
+      <summary>快捷键</summary>
+      <div class="body">
+        <div class="field">
+          <span class="k">呼出输入</span>
+          <span class="v">
+            <button type="button" class="hotkey-btn" id="hotkeyBtn">Ctrl+Alt+D</button>
+          </span>
+        </div>
+        <div class="note" id="hotkeyNote">点上面的按钮，再按下想要的组合键；也可以直接按鼠标侧键。键盘组合键需要含 Ctrl / Alt / Win，或直接用 F1–F12。</div>
+        <div class="note err" id="hotkeyError" hidden></div>
+        <div class="note">按一下弹出输入条，再按一下收起并回到刚才的程序；打完按 Enter 直接上屏并返回，Esc 取消。独占全屏的游戏里可能弹不出来，建议游戏用无边框窗口化。</div>
+      </div>
+    </details>
+
+    <div class="side-foot">
+      <button class="ghost" id="btnReset">恢复默认样式</button>
+    </div>
+
+  </aside>
+</main>
+
+<div class="font-modal" id="fontModal" hidden>
+  <div class="font-card">
+    <div class="font-head">
+      <input id="fontSearch" type="text" placeholder="搜索字体：中文名或英文名都行" autocomplete="off" spellcheck="false">
+      <button type="button" class="ghost" id="fontReload">重新读取</button>
+      <button type="button" class="ghost" id="fontClose">关闭</button>
+    </div>
+    <div class="font-meta" id="fontMeta">正在读取系统字体…</div>
+    <div class="font-list" id="fontList"></div>
+  </div>
+</div>
+
+<script src="/control.js"></script>
+
+<div class="modal" id="addrModal" hidden>
+  <div class="modal-card">
+    <div class="modal-title">叠加层地址</div>
+    <div class="modal-sub">已复制到剪贴板，粘贴到直播姬 / OBS 的浏览器源里即可。</div>
+    <div class="modal-url" id="modalUrl"></div>
+    <div class="modal-guide">
+      <div class="guide-block">
+        <div class="guide-title">哔哩哔哩直播姬</div>
+        <ol>
+          <li>左下角「添加素材」→ 选「浏览器」</li>
+          <li>把上面的地址粘到「URL / 地址」里</li>
+          <li>宽填 <b>1920</b>，高填 <b>1080</b>，确定</li>
+          <li>画面没出来就右键这个源 →「刷新」</li>
+        </ol>
+      </div>
+      <div class="guide-block">
+        <div class="guide-title">OBS Studio</div>
+        <ol>
+          <li>「来源」→ + → 选「浏览器」</li>
+          <li>URL 粘上面的地址</li>
+          <li>宽 <b>1920</b>，高 <b>1080</b>，确定</li>
+          <li>OBS 默认支持透明背景，不用额外设置</li>
+        </ol>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="primary" id="addrOk">确认</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

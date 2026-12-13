@@ -1,0 +1,296 @@
+/* 直播姬浏览器源：透明底 + 居中的 galgame 台词框 */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 44px 0;
+  pointer-events: none;
+  z-index: 100;
+}
+
+#ghostLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 95;
+  perspective: 1200px;
+  perspective-origin: 50% 85%;
+}
+
+/* ---------------- 立绘 ---------------- */
+
+#world {
+  position: fixed;
+  inset: 0;
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+#portraitLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.portrait {
+  position: absolute;
+  bottom: 0;
+  height: 78vh;
+  width: auto;
+  opacity: 0;
+  display: block;
+  transition: opacity 220ms linear;
+  filter: drop-shadow(0 12px 34px rgba(0, 0, 0, 0.38));
+}
+
+/* 切换表情时的小跳：先快速上升，落到基础位置下面一点，再回弹 */
+@keyframes portrait-hop {
+  0%   { transform: translateY(0); }
+  16%  { transform: translateY(-64px); }
+  46%  { transform: translateY(16px); }
+  70%  { transform: translateY(-6px); }
+  88%  { transform: translateY(2px); }
+  100% { transform: translateY(0); }
+}
+
+#portraitLayer.hop,
+#portraitLayer2.hop {
+  animation: portrait-hop 480ms cubic-bezier(.3, .7, .3, 1) both;
+}
+
+/* 预览模式下可以拖动三个主体 */
+body.can-drag #box {
+  pointer-events: auto;
+  cursor: move;
+}
+
+body.can-drag #history {
+  pointer-events: auto;
+  cursor: move;
+}
+
+body.can-drag .portrait {
+  pointer-events: none;
+  cursor: move;
+}
+
+body.can-drag .portrait[data-active="1"] {
+  pointer-events: auto;
+}
+
+.dbox {
+  position: relative;
+  box-sizing: border-box;
+  width: 84%;
+  height: 26%;
+  border-radius: 22px;
+  background: rgba(11, 13, 18, 0.72);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.42);
+  transition: opacity 160ms ease;
+  will-change: opacity;
+}
+
+/* 文字区固定贴在框内，内边距只影响文字位置，绝不改变框的高度 */
+.clip {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 30px 44px;
+  border-radius: inherit;
+}
+
+#box.hidden,
+.dbox.hidden {
+  opacity: 0 !important;
+}
+
+/* ---------------- 历史对话 ---------------- */
+
+#historyStage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  pointer-events: none;
+  z-index: 130;
+}
+
+#history {
+  box-sizing: border-box;
+  display: none;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 90vh;
+}
+
+#history .h-item {
+  display: block;
+  flex: none;
+}
+
+/* 名字牌：贴在对话框左上角 */
+.name {
+  position: absolute;
+  left: 30px;
+  top: 0;
+  z-index: 3;
+  transform: translateY(-50%);
+  padding: 6px 18px;
+  border-radius: 10px;
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #fff;
+  background: #e0557a;
+  white-space: nowrap;
+  letter-spacing: 0.5px;
+}
+
+.line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+
+.line.hint {
+  opacity: 0.45 !important;
+  font-size: 26px !important;
+  font-weight: 400 !important;
+  letter-spacing: 1px !important;
+  text-align: center !important;
+  color: #cfd6e4 !important;
+}
+
+/* 逐字出现：用 CSS 动画排队，避免后台标签页定时器被节流 */
+.line .ch {
+  opacity: 0;
+  /* 描边画在填充下面，只保留向外的那一半 */
+  paint-order: stroke fill;
+}
+
+.line.play .ch {
+  animation-name: ch-in;
+  animation-duration: 1ms;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.line.done .ch {
+  opacity: 1;
+  animation: none;
+}
+
+@keyframes ch-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* 立绘2：与立绘1同一套图片，独立大小和坐标 */
+#portraitLayer2 {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ================= 魔女审判主题 ================= */
+
+/* 对话框顶部的细线 */
+#box::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: rgba(236, 226, 230, 0.5);
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* 菱形名字牌 */
+#mjDiamond {
+  position: absolute;
+  left: -18px;
+  top: -104px;
+  width: 190px;
+  height: 190px;
+  transform: rotate(45deg);
+  background: url("/majosaiban/diamond_tex.png") center / cover, #171216;
+  border: 2px solid rgba(228, 218, 224, 0.5);
+  box-sizing: border-box;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* 名字压在菱形上：姓氏两个字居中于菱形，名字向右排，全部基线对齐 */
+#box .name {
+  left: -18px;
+  top: -1.72em;
+  height: auto;
+  transform: none;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  align-items: baseline;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+  z-index: 3;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+#box .name .n-sur {
+  width: auto;
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+}
+
+#box .name .n-s0 {
+  font-size: 2em;
+  line-height: 1;
+}
+
+#box .name .n-s1 {
+  font-size: 1em;
+  line-height: 1;
+  margin-left: 0.16em;
+}
+
+#box .name .n-g0 {
+  font-size: 1.6em;
+  line-height: 1;
+  margin-left: 0;
+}
+
+#box .name .n-g1 {
+  font-size: 1em;
+  line-height: 1;
+  margin-left: 0.08em;
+}

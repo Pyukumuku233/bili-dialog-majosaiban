@@ -1,0 +1,19 @@
+﻿# 运行数据与日志
+data/
+*.log
+
+# 个人设置和预设
+configs/
+defaults.json
+
+# 游戏立绘（版权原因，自己放进来）
+public/portraits/
+
+# 构建产物
+*.exe
+*.zip
+*.lnk
+
+# Python
+__pycache__/
+*.pyc
