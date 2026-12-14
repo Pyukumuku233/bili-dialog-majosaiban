@@ -1067,16 +1067,22 @@
     if (samples.length < 1600) { toast('说话时间太短'); return; }
     var wav = encodeWav16(samples, sr);
     toast('识别中…');
-    api('/api/asr', { audio: bufToB64(wav) }).then(function (d) {
-      if (d && d.ok) {
-        var text = (d.text || '').trim();
+    api('/api/asr', { audio: bufToB64(wav) }).then(function (res) {
+      return res.json().then(
+        function (d) { return { httpOk: res.ok, d: d || {} }; },
+        function () { return { httpOk: false, d: {} }; }
+      );
+    }).then(function (r) {
+      var d = r.d || {};
+      if (r.httpOk && d.ok) {
+        var text = String(d.text || '').trim();
         if (!text) { toast('没听清，再说一次'); return; }
         composer.value = (composer.value || '') + text;
         updateCount();
         composer.focus();
         toast('已识别：' + text.slice(0, 24));
       } else {
-        toast('识别失败：' + ((d && d.error) || '未知错误'));
+        toast('识别失败：' + (d.error || '未知错误'));
       }
     }).catch(function () { toast('识别失败：连不上服务'); });
   }
