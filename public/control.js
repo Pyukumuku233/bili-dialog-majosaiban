@@ -53,7 +53,7 @@
       opacity: 1, fade: 220, mirror: false, hop: true
     },
     stack: { enabled: true, max: 3, stepY: 80, stepX: 28, opacity: 0.30, duration: 320, tilt: 18, widthPct: 100, heightPct: 100, shrink: 6, fontPct: 100 },
-    voice: { enabled: true, tone: 'soft', pitch: 220, timbre: 2600, volume: 0.22, every: 3, len: 90 },
+    voice: { enabled: true, tone: 'soft', pitch: 220, timbre: 2600, volume: 0.22, every: 3, len: 90, mic: '' },
     historyCfg: {
       enabled: true, count: 3, anchor: 'top-left', offsetX: 40, offsetY: 40,
       widthPct: 40, maxHeightPct: 35, gap: 8, align: 'left',
@@ -631,8 +631,11 @@
     $('btnClear').addEventListener('click', clearBox);
     $('btnRewrite').addEventListener('click', rewriteLast);
 
+    var bMic = $('btnMicRefresh');
+    if (bMic) bMic.addEventListener('click', loadMics);
+
     var bVoice = $('btnVoice');
-    if (bVoice) bVoice.addEventListener('click', toggleVoice);
+    if (bVoice) bVoice.addEventListener('click', function () { toggleVoice(false); });
 
     var vt = $('btnVoiceTest');
     if (vt) vt.addEventListener('click', function () { playVoice('试听一下电子音', true); });
@@ -1035,6 +1038,31 @@
   }
 
 
+
+  /* ---------------- 麦克风列表 ---------------- */
+
+  function loadMics() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    navigator.mediaDevices.enumerateDevices().then(function (list) {
+      var mics = list.filter(function (d) { return d.kind === 'audioinput'; });
+      var sel = $('micSel');
+      if (!sel) return;
+      var cur = (state && state.voice && state.voice.mic) || '';
+      sel.innerHTML = '';
+      var o0 = document.createElement('option');
+      o0.value = '';
+      o0.textContent = '系统默认';
+      sel.appendChild(o0);
+      mics.forEach(function (d, i) {
+        var o = document.createElement('option');
+        o.value = d.deviceId;
+        o.textContent = d.label || ('麦克风 ' + (i + 1));
+        sel.appendChild(o);
+      });
+      sel.value = cur;
+    }).catch(function () {});
+  }
+
   /* ---------------- 语音转文字 ---------------- */
 
   var vr = { ctx: null, stream: null, proc: null, src: null, chunks: [], active: false };
@@ -1082,6 +1110,7 @@
   function stopVoice() {
     if (!vr.active) return;
     vr.active = false;
+    var wasAuto = !!vr.autoSend;
     var chunks = vr.chunks.slice();
     var sr = vr.ctx ? vr.ctx.sampleRate : 16000;
     try { vr.proc.disconnect(); } catch (e) {}
@@ -1105,24 +1134,39 @@
         if (!text) { toast('没听清，再说一次'); return; }
         composer.value = (composer.value || '') + text;
         updateCount();
-        composer.focus();
-        toast('已识别：' + text.slice(0, 24));
+        if (wasAuto) {
+          send();
+          toast('已发送：' + text.slice(0, 24));
+        } else {
+          composer.focus();
+          toast('已识别：' + text.slice(0, 24));
+        }
       } else {
         toast('识别失败：' + (d.error || '未知错误'));
       }
     }).catch(function () { toast('识别失败：连不上服务'); });
   }
 
-  async function toggleVoice() {
+  async function toggleVoice(autoSend) {
     if (vr.active) { stopVoice(); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('这个浏览器不支持录音'); return; }
+    var mic = (state && state.voice && state.voice.mic) || '';
+    var audioC = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
+    if (mic) audioC.deviceId = { exact: mic };
     var st;
     try {
-      st = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      st = await navigator.mediaDevices.getUserMedia({ audio: audioC });
     } catch (e) {
-      toast('打不开麦克风：' + ((e && e.message) || e));
-      return;
+      if (mic) {
+        // 设备可能被拔掉了，退回系统默认再试一次
+        try { st = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+        catch (e2) { toast('打不开麦克风：' + ((e2 && e2.message) || e2)); return; }
+      } else {
+        toast('打不开麦克风：' + ((e && e.message) || e));
+        return;
+      }
     }
+    loadMics();
     var Ctx = window.AudioContext || window.webkitAudioContext;
     var ctx = new Ctx({ sampleRate: 16000 });
     if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
@@ -1132,7 +1176,7 @@
     proc.onaudioprocess = function (e) { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
     src.connect(proc);
     proc.connect(ctx.destination);
-    vr = { ctx: ctx, stream: st, proc: proc, src: src, chunks: chunks, active: true };
+    vr = { ctx: ctx, stream: st, proc: proc, src: src, chunks: chunks, active: true, autoSend: !!autoSend };
     voiceBtnUi(true);
     toast('开始说话，再点一次结束');
     // 最长录 60 秒，防止忘关
@@ -1186,6 +1230,7 @@
     syncUI();
     loadPortraitSets();
     refreshConfigList();
+    loadMics();
     lastSent = state.text || '';
     updateRewrite();
     setTopmostUI(!!state.topmost);
@@ -1259,7 +1304,7 @@
               lastVoiceToken = d.voiceToken;
             } else if (d.voiceToken !== lastVoiceToken) {
               lastVoiceToken = d.voiceToken;
-              toggleVoice();
+              toggleVoice(true);
             }
           }
           if (state && typeof d.offsetX === 'number' && Date.now() - lastPostAt > 400) {

@@ -649,6 +649,18 @@
     </details>
 
     <details>
+      <summary>语音识别</summary>
+      <div class="body">
+        <label class="field">
+          <span class="k">麦克风</span>
+          <span class="v"><select data-path="voice.mic" id="micSel"><option value="">系统默认</option></select></span>
+        </label>
+        <button type="button" class="ghost wide" id="btnMicRefresh">刷新设备列表</button>
+        <div class="note" id="asrNote">本地离线语音识别（Paraformer-zh + 自动标点）。第一次用请先运行「安装语音识别.bat」。<br>麦克风列表需要先授权一次才会显示设备名称，点「刷新设备列表」即可。</div>
+      </div>
+    </details>
+
+    <details>
       <summary>快捷键</summary>
       <div class="body">
         <div class="field">
@@ -666,7 +678,7 @@
             <button type="button" class="hotkey-btn" id="voiceHotkeyBtn">未设置</button>
           </span>
         </div>
-        <div class="note" id="voiceHotkeyNote">点上面的按钮，再按下想要的组合键或鼠标侧键。按一下开始录音，再按一下结束并把识别的文字送到输入框（需要先装好语音识别）。</div>
+        <div class="note" id="voiceHotkeyNote">点上面的按钮，再按下想要的组合键或鼠标侧键。按一下开始录音，再按一下结束并<b>直接发送</b>（手动点「🎤 语音」则是放进输入框，不自动发送）。需要先装好语音识别。</div>
         <div class="note err" id="voiceHotkeyError" hidden></div>
       </div>
     </details>

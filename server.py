@@ -127,7 +127,7 @@ DEFAULTS = {
     "scale": 1.0,
     "portraitSet": "",
     "emotion": "平静",
-    "voice": {"enabled": True, "tone": "soft", "pitch": 220, "timbre": 2600, "volume": 0.22, "every": 3, "len": 90},
+    "voice": {"enabled": True, "tone": "soft", "pitch": 220, "timbre": 2600, "volume": 0.22, "every": 3, "len": 90, "mic": ""},
     "emotionRules": {
         "endFirst": True,
         "list": [
