@@ -1317,6 +1317,9 @@ def main():
         except OSError:
             pass
     load_state()
+    # 上次异常退出可能留下 capturing=True，导致鼠标侧键一直处于采集状态
+    if isinstance(STATE.get("hotkey"), dict):
+        STATE["hotkey"]["capturing"] = False
 
     url = "http://%s:%d/" % (HOST, PORT)
 

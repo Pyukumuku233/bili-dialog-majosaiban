@@ -973,11 +973,13 @@
       enabled: true, kind: 'key', mods: mods, vk: vk, button: 0,
       label: label, capturing: false, error: ''
     };
+    hotkeyGuardUntil = Date.now() + 1200;
     recording = false;
     document.removeEventListener('keydown', onHotkeyKey, true);
-    api('/api/capture', { on: false });
     renderHotkey();
-    schedulePost();
+    // 先把新快捷键提交上去，再关掉“采集鼠标侧键”，否则服务端回推的旧值会把新键覆盖掉
+    postState();
+    api('/api/capture', { on: false });
     toast('快捷键已设为 ' + label);
   }
 
@@ -990,6 +992,8 @@
     document.addEventListener('keydown', onHotkeyKey, true);
     api('/api/capture', { on: true });
   }
+
+  var hotkeyGuardUntil = 0;
 
   function bindHotkey() {
     $('hotkeyBtn').addEventListener('click', startRecord);
@@ -1096,7 +1100,10 @@
           }
           if (d.hotkey && state) {
             var local = state.hotkey || {};
-            if (d.hotkey.label !== local.label || d.hotkey.kind !== local.kind) {
+            var hkDiff = d.hotkey.label !== local.label || d.hotkey.kind !== local.kind;
+            // 刚在本地改了键：短时间内忽略服务端回推的鼠标侧键旧值（关采集时的广播可能乱序）
+            var staleMouse = hkDiff && !recording && d.hotkey.kind === 'mouse' && Date.now() < hotkeyGuardUntil;
+            if (hkDiff && !staleMouse) {
               state.hotkey = d.hotkey;
               if (recording) {
                 recording = false;
