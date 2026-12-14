@@ -11,6 +11,7 @@
       enabled: true, kind: 'key', mods: 3, vk: 68, button: 0,
       label: 'Ctrl+Alt+D', capturing: false, error: ''
     },
+    voiceHotkey: { enabled: true, kind: 'key', mods: 0, vk: 0, button: 0, label: '', capturing: false, error: '' },
     font: {
       family: 'STZhongsong', size: 44, weight: 400, italic: false,
       color: '#f2f4f8', colorAlpha: 1, letterSpacing: 1, lineHeight: 1.7, align: 'left',
@@ -74,6 +75,7 @@
   var postTimer = null;
   var lastPostAt = 0;
   var lastSeq = -1;
+  var lastVoiceToken = -1;
   var topmost = false;
   var bound = false;
   var lastSent = '';
@@ -497,7 +499,7 @@
     lastPostAt = Date.now();
     var payload = {};
     Object.keys(state).forEach(function (k) {
-      if (k === 'seq' || k === 'replayToken' || k === 'finishToken' || k === 'history') return;
+      if (k === 'seq' || k === 'replayToken' || k === 'finishToken' || k === 'history' || k === 'voiceToken') return;
       payload[k] = state[k];
     });
     api('/api/state', payload);
@@ -910,7 +912,7 @@
     Space: 'Space', Enter: 'Enter', Tab: 'Tab'
   };
 
-  var recording = false;
+  var recording = null;   // 'hotkey' | 'voiceHotkey' | null
 
   function keyName(e) {
     if (KEY_NAME[e.code]) return KEY_NAME[e.code];
@@ -921,26 +923,40 @@
     return e.key && e.key.length === 1 ? e.key.toUpperCase() : e.key;
   }
 
+  function hkTargets() {
+    return [
+      { key: 'hotkey', btn: 'hotkeyBtn', err: 'hotkeyError' },
+      { key: 'voiceHotkey', btn: 'voiceHotkeyBtn', err: 'voiceHotkeyError' }
+    ];
+  }
+
   function renderHotkey() {
-    var btn = $('hotkeyBtn');
-    if (!btn || !state) return;
-    var hk = state.hotkey || {};
-    if (!recording) btn.classList.remove('recording');
-    btn.textContent = hk.label || '未设置';
-    var err = $('hotkeyError');
-    if (hk.error) {
-      err.hidden = false;
-      err.textContent = hk.error;
-    } else {
-      err.hidden = true;
-    }
+    if (!state) return;
+    hkTargets().forEach(function (t) {
+      var btn = $(t.btn);
+      if (!btn) return;
+      var hk = state[t.key] || {};
+      if (recording !== t.key) btn.classList.remove('recording');
+      btn.textContent = hk.label || '未设置';
+      var err = $(t.err);
+      if (err) {
+        if (hk.error) {
+          err.hidden = false;
+          err.textContent = hk.error;
+        } else {
+          err.hidden = true;
+        }
+      }
+    });
   }
 
   function stopRecord() {
-    recording = false;
+    if (!recording) return;
+    var target = recording;
+    recording = null;
     document.removeEventListener('keydown', onHotkeyKey, true);
-    api('/api/capture', { on: false });
     renderHotkey();
+    api('/api/capture', { on: false, target: target });
   }
 
   function onHotkeyKey(e) {
@@ -952,13 +968,14 @@
       return;
     }
 
+    var target = recording || 'hotkey';
     var vk = VK_MAP[e.code];
     if (!vk) return;
 
     var mods = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
     var isFn = /^F\d{1,2}$/.test(e.code);
     if (!(mods & (1 | 2 | 8)) && !isFn) {
-      var err = $('hotkeyError');
+      var err = $(target === 'voiceHotkey' ? 'voiceHotkeyError' : 'hotkeyError');
       err.hidden = false;
       err.textContent = '需要含 Ctrl / Alt / Win，或直接用 F1–F12';
       return;
@@ -972,34 +989,43 @@
     parts.push(keyName(e));
     var label = parts.join('+');
 
-    state.hotkey = {
+    state[target] = {
       enabled: true, kind: 'key', mods: mods, vk: vk, button: 0,
       label: label, capturing: false, error: ''
     };
     hotkeyGuardUntil = Date.now() + 1200;
-    recording = false;
+    recording = null;
     document.removeEventListener('keydown', onHotkeyKey, true);
     renderHotkey();
     // 先把新快捷键提交上去，再关掉“采集鼠标侧键”，否则服务端回推的旧值会把新键覆盖掉
     postState();
-    api('/api/capture', { on: false });
-    toast('快捷键已设为 ' + label);
+    api('/api/capture', { on: false, target: target });
+    toast((target === 'voiceHotkey' ? '语音快捷键已设为 ' : '快捷键已设为 ') + label);
   }
 
-  function startRecord() {
-    recording = true;
-    var btn = $('hotkeyBtn');
-    btn.classList.add('recording');
-    btn.textContent = '按下组合键或鼠标侧键…';
-    $('hotkeyError').hidden = true;
+  function startRecord(target) {
+    target = target || 'hotkey';
+    if (recording === target) { stopRecord(); return; }
+    if (recording) api('/api/capture', { on: false, target: recording });
+    recording = target;
+    var btn = $(target === 'voiceHotkey' ? 'voiceHotkeyBtn' : 'hotkeyBtn');
+    if (btn) {
+      btn.classList.add('recording');
+      btn.textContent = '按下组合键或鼠标侧键…';
+    }
+    var err = $(target === 'voiceHotkey' ? 'voiceHotkeyError' : 'hotkeyError');
+    if (err) err.hidden = true;
     document.addEventListener('keydown', onHotkeyKey, true);
-    api('/api/capture', { on: true });
+    api('/api/capture', { on: true, target: target });
   }
 
   var hotkeyGuardUntil = 0;
 
   function bindHotkey() {
-    $('hotkeyBtn').addEventListener('click', startRecord);
+    var b1 = $('hotkeyBtn');
+    if (b1) b1.addEventListener('click', function () { startRecord('hotkey'); });
+    var b2 = $('voiceHotkeyBtn');
+    if (b2) b2.addEventListener('click', function () { startRecord('voiceHotkey'); });
   }
 
   /* ---------------- 输入框 ---------------- */
@@ -1206,22 +1232,34 @@
               if (d.text) playVoice(d.text);
             }
           }
-          if (d.hotkey && state) {
-            var local = state.hotkey || {};
-            var hkDiff = d.hotkey.label !== local.label || d.hotkey.kind !== local.kind;
-            // 刚在本地改了键：短时间内忽略服务端回推的鼠标侧键旧值（关采集时的广播可能乱序）
-            var staleMouse = hkDiff && !recording && d.hotkey.kind === 'mouse' && Date.now() < hotkeyGuardUntil;
-            if (hkDiff && !staleMouse) {
-              state.hotkey = d.hotkey;
-              if (recording) {
-                recording = false;
-                document.removeEventListener('keydown', onHotkeyKey, true);
+          if (state) {
+            ['hotkey', 'voiceHotkey'].forEach(function (hkKey) {
+              var incoming = d[hkKey];
+              if (!incoming) return;
+              var local = state[hkKey] || {};
+              var hkDiff = incoming.label !== local.label || incoming.kind !== local.kind;
+              // 刚在本地改了键：短时间内忽略服务端回推的鼠标侧键旧值（关采集时的广播可能乱序）
+              var staleMouse = hkDiff && !recording && incoming.kind === 'mouse' && Date.now() < hotkeyGuardUntil;
+              if (hkDiff && !staleMouse) {
+                state[hkKey] = incoming;
+                if (recording === hkKey) {
+                  recording = null;
+                  document.removeEventListener('keydown', onHotkeyKey, true);
+                }
+                renderHotkey();
+                toast((hkKey === 'voiceHotkey' ? '语音快捷键已设为 ' : '快捷键已设为 ') + (incoming.label || ''));
+              } else if ((incoming.error || '') !== (local.error || '')) {
+                state[hkKey].error = incoming.error || '';
+                renderHotkey();
               }
-              renderHotkey();
-              toast('快捷键已设为 ' + (d.hotkey.label || ''));
-            } else if ((d.hotkey.error || '') !== (local.error || '')) {
-              state.hotkey.error = d.hotkey.error || '';
-              renderHotkey();
+            });
+          }
+          if (typeof d.voiceToken === 'number') {
+            if (lastVoiceToken < 0) {
+              lastVoiceToken = d.voiceToken;
+            } else if (d.voiceToken !== lastVoiceToken) {
+              lastVoiceToken = d.voiceToken;
+              toggleVoice();
             }
           }
           if (state && typeof d.offsetX === 'number' && Date.now() - lastPostAt > 400) {

@@ -67,6 +67,10 @@ DEFAULTS = {
     "hotkey": {"enabled": True, "kind": "key", "mods": 3, "vk": 68, "button": 0,
                "label": "Ctrl+Alt+D", "capturing": False, "error": "",
                "keyFallback": {"mods": 3, "vk": 68, "label": "Ctrl+Alt+D"}},
+    "voiceHotkey": {"enabled": True, "kind": "key", "mods": 0, "vk": 0, "button": 0,
+                    "label": "", "capturing": False, "error": "",
+                    "keyFallback": {"mods": 0, "vk": 0, "label": ""}},
+    "voiceToken": 0,
     "font": {
         "family": "STZhongsong",
         "size": 44,
@@ -215,7 +219,7 @@ PORTRAIT_EMOTION_ALIASES = {
 }
 
 
-PROTECTED = ("seq", "replayToken", "finishToken", "history", "text", "visible", "emotion")
+PROTECTED = ("seq", "replayToken", "finishToken", "history", "text", "visible", "emotion", "voiceToken")
 
 # ---------------------------------------------------------------- 全局
 
@@ -331,6 +335,14 @@ def broadcast():
 def snapshot():
     with STATE_LOCK:
         return json.loads(json.dumps(STATE))
+
+
+def trigger_voice():
+    """语音快捷键：让控制窗口开始/结束录音。"""
+    with STATE_LOCK:
+        STATE["voiceToken"] = int(STATE.get("voiceToken") or 0) + 1
+        broadcast()
+    save_state()
 
 
 def detect_emotion(text):
@@ -522,6 +534,7 @@ def show_error(title, text):
 WM_HOTKEY = 0x0312
 WM_APP_RELOAD = 0x8001
 HOTKEY_ID = 0xB101
+VOICE_HOTKEY_ID = 0xB102
 WH_MOUSE_LL = 14
 WM_XBUTTONDOWN = 0x020B
 
@@ -836,7 +849,9 @@ class HotkeyThread(threading.Thread):
                 if ret <= 0:
                     break
                 if msg.message == WM_HOTKEY:
-                    if QUICKBAR:
+                    if msg.wParam == VOICE_HOTKEY_ID:
+                        trigger_voice()
+                    elif QUICKBAR:
                         QUICKBAR.toggle()
                 elif msg.message == WM_APP_RELOAD:
                     self._unregister()
@@ -896,6 +911,21 @@ class HotkeyThread(threading.Thread):
     def _on_side_button(self, button):
         with STATE_LOCK:
             cfg = dict(STATE.get("hotkey") or {})
+            vcfg = dict(STATE.get("voiceHotkey") or {})
+        if vcfg.get("capturing"):
+            label = "鼠标侧键 1（后退）" if button == 1 else "鼠标侧键 2（前进）"
+            with STATE_LOCK:
+                STATE["voiceHotkey"] = {"enabled": True, "kind": "mouse", "mods": 0, "vk": 0,
+                                        "button": button, "label": label,
+                                        "capturing": False, "error": ""}
+                broadcast()
+            save_state()
+            if HOTKEY:
+                HOTKEY.apply()
+            return True
+        if vcfg.get("kind") == "mouse" and int(vcfg.get("button") or 0) == button:
+            trigger_voice()
+            return True
         if cfg.get("capturing"):
             label = "鼠标侧键 1（后退）" if button == 1 else "鼠标侧键 2（前进）"
             with STATE_LOCK:
@@ -916,37 +946,39 @@ class HotkeyThread(threading.Thread):
     # ---------- 键盘 ----------
 
     def _register(self):
-        with STATE_LOCK:
-            cfg = dict(STATE.get("hotkey") or {})
-        # 鼠标侧键做主键时，键盘组合键仍然保留为备用（游戏以管理员权限运行时，
-        # Windows 不允许普通权限的鼠标钩子收到点击，但系统级热键不受影响）
-        if cfg.get("kind") == "mouse":
-            kb = cfg.get("keyFallback") or {}
-        else:
-            kb = cfg
-        vk = int(kb.get("vk") or 0)
-        mods = int(kb.get("mods") or 0)
-        if not cfg.get("enabled", True) or not vk:
-            self._unregister()
-            return
-        ok = False
-        for attempt in range(3):
-            ok = ctypes.windll.user32.RegisterHotKey(None, HOTKEY_ID, mods | 0x4000, vk)
-            if ok:
-                break
-            time.sleep(0.7)   # 刚重启时旧进程可能还没释放，等它一下
-        err = "" if ok else "注册失败，可能被别的程序占用了"
-        with STATE_LOCK:
-            STATE.setdefault("hotkey", {})["error"] = err
-        broadcast()
-        log("hotkey register:", kb.get("label") or cfg.get("label"),
-            "ok" if ok else "FAILED")
+        for name, hk_id in (("hotkey", HOTKEY_ID), ("voiceHotkey", VOICE_HOTKEY_ID)):
+            with STATE_LOCK:
+                cfg = dict(STATE.get(name) or {})
+            # 鼠标侧键做主键时，键盘组合键仍然保留为备用（游戏以管理员权限运行时，
+            # Windows 不允许普通权限的鼠标钩子收到点击，但系统级热键不受影响）
+            kb = (cfg.get("keyFallback") or {}) if cfg.get("kind") == "mouse" else cfg
+            vk = int(kb.get("vk") or 0)
+            mods = int(kb.get("mods") or 0)
+            if not cfg.get("enabled", True) or not vk:
+                try:
+                    ctypes.windll.user32.UnregisterHotKey(None, hk_id)
+                except Exception:
+                    pass
+                continue
+            ok = False
+            for attempt in range(3):
+                ok = ctypes.windll.user32.RegisterHotKey(None, hk_id, mods | 0x4000, vk)
+                if ok:
+                    break
+                time.sleep(0.7)
+            err = "" if ok else "注册失败，可能被别的程序占用了"
+            with STATE_LOCK:
+                STATE.setdefault(name, {})["error"] = err
+            broadcast()
+            log(name, "register:", kb.get("label") or cfg.get("label"),
+                "ok" if ok else "FAILED")
 
     def _unregister(self):
-        try:
-            ctypes.windll.user32.UnregisterHotKey(None, HOTKEY_ID)
-        except Exception:
-            pass
+        for hk_id in (HOTKEY_ID, VOICE_HOTKEY_ID):
+            try:
+                ctypes.windll.user32.UnregisterHotKey(None, hk_id)
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1227,22 +1259,26 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/state":
             patch = {k: v for k, v in body.items() if k not in PROTECTED}
-            if isinstance(patch.get("hotkey"), dict):
-                patch["hotkey"].pop("error", None)   # 错误信息只由服务端维护
+            for hk_name in ("hotkey", "voiceHotkey"):
+                if isinstance(patch.get(hk_name), dict):
+                    patch[hk_name].pop("error", None)   # 错误信息只由服务端维护
             with STATE_LOCK:
-                before = dict(STATE.get("hotkey") or {})
+                before_all = {n: dict(STATE.get(n) or {}) for n in ("hotkey", "voiceHotkey")}
                 deep_merge(STATE, patch)
-                after = dict(STATE.get("hotkey") or {})
-                changed = any(before.get(k) != after.get(k)
-                              for k in ("kind", "enabled", "mods", "vk", "button"))
-                if changed:
-                    STATE["hotkey"]["capturing"] = False
-                    if STATE["hotkey"].get("kind") == "key" and STATE["hotkey"].get("vk"):
-                        STATE["hotkey"]["keyFallback"] = {
-                            "mods": STATE["hotkey"].get("mods", 0),
-                            "vk": STATE["hotkey"]["vk"],
-                            "label": STATE["hotkey"].get("label", ""),
-                        }
+                changed = False
+                for hk_name in ("hotkey", "voiceHotkey"):
+                    before = before_all[hk_name]
+                    after = dict(STATE.get(hk_name) or {})
+                    if any(before.get(k) != after.get(k)
+                           for k in ("kind", "enabled", "mods", "vk", "button")):
+                        changed = True
+                        STATE[hk_name]["capturing"] = False
+                        if STATE[hk_name].get("kind") == "key" and STATE[hk_name].get("vk"):
+                            STATE[hk_name]["keyFallback"] = {
+                                "mods": STATE[hk_name].get("mods", 0),
+                                "vk": STATE[hk_name]["vk"],
+                                "label": STATE[hk_name].get("label", ""),
+                            }
                 broadcast()
             save_state()
             if changed and HOTKEY:
@@ -1259,8 +1295,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/capture":
             on = bool(body.get("on"))
+            target = body.get("target") or "hotkey"
+            if target not in ("hotkey", "voiceHotkey"):
+                target = "hotkey"
             with STATE_LOCK:
-                STATE.setdefault("hotkey", {})["capturing"] = on
+                STATE.setdefault(target, {})["capturing"] = on
                 broadcast()
             return self._json({"ok": True, "capturing": on})
 
@@ -1343,6 +1382,8 @@ def main():
     # 上次异常退出可能留下 capturing=True，导致鼠标侧键一直处于采集状态
     if isinstance(STATE.get("hotkey"), dict):
         STATE["hotkey"]["capturing"] = False
+    if isinstance(STATE.get("voiceHotkey"), dict):
+        STATE["voiceHotkey"]["capturing"] = False
 
     url = "http://%s:%d/" % (HOST, PORT)
 
