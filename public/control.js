@@ -629,6 +629,9 @@
     $('btnClear').addEventListener('click', clearBox);
     $('btnRewrite').addEventListener('click', rewriteLast);
 
+    var bVoice = $('btnVoice');
+    if (bVoice) bVoice.addEventListener('click', toggleVoice);
+
     var vt = $('btnVoiceTest');
     if (vt) vt.addEventListener('click', function () { playVoice('试听一下电子音', true); });
 
@@ -1003,6 +1006,105 @@
 
   function updateCount() {
     $('charCount').textContent = composer.value.length + ' 字';
+  }
+
+
+  /* ---------------- 语音转文字 ---------------- */
+
+  var vr = { ctx: null, stream: null, proc: null, src: null, chunks: [], active: false };
+
+  function voiceBtnUi(on) {
+    var b = $('btnVoice');
+    if (!b) return;
+    b.classList.toggle('on', on);
+    b.textContent = on ? '● 录音中…' : '🎤 语音';
+  }
+
+  function mergeFloat(chunks) {
+    var n = 0;
+    chunks.forEach(function (c) { n += c.length; });
+    var out = new Float32Array(n);
+    var off = 0;
+    chunks.forEach(function (c) { out.set(c, off); off += c.length; });
+    return out;
+  }
+
+  function encodeWav16(samples, sr) {
+    var buf = new ArrayBuffer(44 + samples.length * 2);
+    var v = new DataView(buf);
+    function ws(o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+    ws(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); ws(8, 'WAVE');
+    ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    ws(36, 'data'); v.setUint32(40, samples.length * 2, true);
+    var o = 44;
+    for (var i = 0; i < samples.length; i++, o += 2) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return buf;
+  }
+
+  function bufToB64(ab) {
+    var bytes = new Uint8Array(ab), s = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  }
+
+  function stopVoice() {
+    if (!vr.active) return;
+    vr.active = false;
+    var chunks = vr.chunks.slice();
+    var sr = vr.ctx ? vr.ctx.sampleRate : 16000;
+    try { vr.proc.disconnect(); } catch (e) {}
+    try { vr.src.disconnect(); } catch (e) {}
+    try { vr.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    try { vr.ctx.close(); } catch (e) {}
+    voiceBtnUi(false);
+    var samples = mergeFloat(chunks);
+    if (samples.length < 1600) { toast('说话时间太短'); return; }
+    var wav = encodeWav16(samples, sr);
+    toast('识别中…');
+    api('/api/asr', { audio: bufToB64(wav) }).then(function (d) {
+      if (d && d.ok) {
+        var text = (d.text || '').trim();
+        if (!text) { toast('没听清，再说一次'); return; }
+        composer.value = (composer.value || '') + text;
+        updateCount();
+        composer.focus();
+        toast('已识别：' + text.slice(0, 24));
+      } else {
+        toast('识别失败：' + ((d && d.error) || '未知错误'));
+      }
+    }).catch(function () { toast('识别失败：连不上服务'); });
+  }
+
+  async function toggleVoice() {
+    if (vr.active) { stopVoice(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('这个浏览器不支持录音'); return; }
+    var st;
+    try {
+      st = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      toast('打不开麦克风：' + ((e && e.message) || e));
+      return;
+    }
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    var ctx = new Ctx({ sampleRate: 16000 });
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
+    var src = ctx.createMediaStreamSource(st);
+    var proc = ctx.createScriptProcessor(4096, 1, 1);
+    var chunks = [];
+    proc.onaudioprocess = function (e) { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    vr = { ctx: ctx, stream: st, proc: proc, src: src, chunks: chunks, active: true };
+    voiceBtnUi(true);
+    toast('开始说话，再点一次结束');
+    // 最长录 60 秒，防止忘关
+    setTimeout(function () { if (vr.active && vr.proc === proc) stopVoice(); }, 60000);
   }
 
   function bindComposer() {

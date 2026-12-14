@@ -1139,6 +1139,12 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 return self._error(500, "配置读取失败")
             return self._json(data)
+        if path == "/api/asr/status":
+            try:
+                import asr
+                return self._json(asr.status())
+            except Exception:
+                return self._json({"ready": False})
         if path == "/api/events":
             return self._events()
         if path == "/favicon.ico":
@@ -1185,6 +1191,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         body = self._body()
+
+        if path == "/api/asr":
+            try:
+                import asr
+            except Exception:
+                return self._error(500, "语音识别模块不可用")
+            audio = body.get("audio")
+            if not isinstance(audio, str) or not audio:
+                return self._error(400, "没有收到音频")
+            try:
+                text = asr.transcribe_b64(audio)
+            except asr.NotReady as e:
+                return self._error(409, str(e))
+            except Exception as e:
+                log("asr error: %s" % e)
+                return self._error(500, "语音识别失败")
+            return self._json({"ok": True, "text": text})
 
         if path == "/api/configs/save":
             name = config_name(body.get("name"))

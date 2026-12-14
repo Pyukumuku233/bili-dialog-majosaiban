@@ -17,3 +17,7 @@ public/portraits/
 # Python
 __pycache__/
 *.pyc
+
+# 语音识别模型（体积大，用安装脚本下载）
+models/
+_asr_dl/

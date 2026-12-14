@@ -1,0 +1,92 @@
+﻿# -*- coding: utf-8 -*-
+"""下载本地语音识别模型（Paraformer-zh + CT-Punc），只需运行一次。
+
+来源优先用国内镜像 hf-mirror.com（HuggingFace 镜像），失败再走 huggingface.co。
+装完在本目录的 models\asr\ 下，之后完全离线。
+"""
+import os
+import sys
+import time
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+MODELS = os.path.join(BASE, "models", "asr")
+
+# (镜像仓库, 文件名, 本地相对路径)
+FILES = [
+    ("csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14", "model.int8.onnx", "paraformer/model.int8.onnx"),
+    ("csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14", "tokens.txt", "paraformer/tokens.txt"),
+    ("csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12", "model.onnx", "punc/model.onnx"),
+]
+
+MIRRORS = [
+    "https://hf-mirror.com/{repo}/resolve/main/{name}",
+    "https://huggingface.co/{repo}/resolve/main/{name}",
+]
+
+
+def human(n):
+    if n > 1024 * 1024:
+        return "%.1f MB" % (n / 1024 / 1024)
+    if n > 1024:
+        return "%.1f KB" % (n / 1024)
+    return "%d B" % n
+
+
+def download(repo, name, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".part"
+    last_err = None
+    for pat in MIRRORS:
+        url = pat.format(repo=repo, name=name)
+        try:
+            print("下载 %s" % name)
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            t0 = time.time()
+            with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+                total = r.headers.get("Content-Length")
+                got = 0
+                last = 0
+                while True:
+                    chunk = r.read(1024 * 256)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    if got - last > 8 * 1024 * 1024:
+                        last = got
+                        sec = max(0.1, time.time() - t0)
+                        pct = (got / int(total) * 100) if total else 0
+                        print("  %s / %s (%.0f%%)  %.1f MB/s" % (
+                            human(got), human(int(total)) if total else "?",
+                            pct, got / 1024 / 1024 / sec), flush=True)
+            os.replace(tmp, dest)
+            print("  完成：%s（%s）" % (dest, human(os.path.getsize(dest))))
+            return True
+        except Exception as e:
+            last_err = e
+            print("  失败：%s -> %s" % (url, e))
+    print("下载失败：%s" % last_err)
+    return False
+
+
+def main():
+    print("模型目录：%s" % MODELS)
+    ok = True
+    for repo, name, rel in FILES:
+        dest = os.path.join(MODELS, rel)
+        if os.path.isfile(dest) and os.path.getsize(dest) > 1024:
+            print("已存在：%s" % rel)
+            continue
+        if not download(repo, name, dest):
+            ok = False
+            break
+    if ok:
+        print("\n全部完成，重新打开 台词上屏 即可用「🎤 语音」。")
+    else:
+        print("\n有文件没下载成功，可以再运行一次本脚本（已下载的会跳过）。")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
