@@ -802,3 +802,32 @@ button.wide {
   width: 100%;
   margin-bottom: 8px;
 }
+
+.meter {
+  height: 8px;
+  margin: 10px 0 6px;
+  border-radius: 4px;
+  background: #1e2330;
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #3ddc84, #fb7299);
+  transition: width .08s linear;
+}
+
+textarea.fixrules {
+  width: 100%;
+  min-height: 72px;
+  box-sizing: border-box;
+  background: #0f131b;
+  color: #e6eaf2;
+  border: 1px solid #2a3142;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}

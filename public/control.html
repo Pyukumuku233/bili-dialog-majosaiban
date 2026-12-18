@@ -257,7 +257,7 @@
         </label>
         <label class="field">
           <span class="k">字号</span>
-          <span class="v"><input type="range" data-path="name.size" min="20" max="90" step="1"></span>
+          <span class="v"><input type="range" data-path="name.size" min="20" max="100" step="1"></span>
           <output data-for="name.size"></output>
         </label>
         <label class="field">
@@ -655,6 +655,63 @@
           <span class="k">麦克风</span>
           <span class="v"><select data-path="voice.mic" id="micSel"><option value="">系统默认</option></select></span>
         </label>
+        <label class="field">
+          <span class="k">标点风格</span>
+          <span class="v">
+            <select data-path="voice.punct" id="punctSel">
+              <option value="rich">丰富（按语气加 ？！……）</option>
+              <option value="standard">标准（模型原始标点）</option>
+            </select>
+          </span>
+        </label>
+        <label class="field">
+          <span class="k">纠错词表</span>
+          <span class="v"><textarea class="fixrules" data-path="voice.fixRules" rows="4" spellcheck="false" placeholder="错词 → 正确词"></textarea></span>
+        </label>
+        <div class="note">一行一个，格式「错词 → 正确词」。识别结果里出现错词会自动替换。词表只保存在你自己的设置里，不会随分享包带出去；想匹配一类写法可以写「re:正则 → 正确词」。</div>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="voice.punctBang"><span>多用感叹号（活泼）</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="voice.punctEllipsis"><span>多用省略号（含蓄）</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="voice.tilde"><span>多用波浪号（～ 开心活泼）</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="voice.zhOnly"><span>只识别中文（关闭英文）</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="voice.autoListen"><span>自动监听</span></span>
+        </label>
+        <label class="field chk">
+          <span class="k"></span>
+          <span class="v"><input type="checkbox" data-path="voice.autoSend"><span>识别后直接发送</span></span>
+        </label>
+        <label class="field">
+          <span class="k">断句停顿</span>
+          <span class="v"><input type="range" data-path="voice.autoPause" min="400" max="1500" step="50"></span>
+          <output data-for="voice.autoPause" data-suffix="ms"></output>
+        </label>
+        <label class="field">
+          <span class="k">灵敏度</span>
+          <span class="v"><input type="range" data-path="voice.autoSens" min="0" max="100" step="1"></span>
+          <output data-for="voice.autoSens"></output>
+        </label>
+        <div class="note" id="alThr">当前阈值：—</div>
+        <div class="note">往左更迟钝（更不容易被环境声触发），往右更灵敏。</div>
+        <label class="field">
+          <span class="k">停留秒数</span>
+          <span class="v"><input type="range" data-path="voice.holdSeconds" min="1" max="10" step="1"></span>
+          <output data-for="voice.holdSeconds" data-suffix="s"></output>
+        </label>
+        <div class="meter"><div class="meter-fill" id="alMeterFill"></div></div>
+        <div class="note" id="alStatus">自动监听：未开启</div>
         <button type="button" class="ghost wide" id="btnMicRefresh">刷新设备列表</button>
         <div class="note" id="asrNote">本地离线语音识别（Paraformer-zh + 自动标点）。第一次用请先运行「安装语音识别.bat」。<br>麦克风列表需要先授权一次才会显示设备名称，点「刷新设备列表」即可。</div>
       </div>

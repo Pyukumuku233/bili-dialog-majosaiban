@@ -53,7 +53,7 @@
       opacity: 1, fade: 220, mirror: false, hop: true
     },
     stack: { enabled: true, max: 3, stepY: 80, stepX: 28, opacity: 0.30, duration: 320, tilt: 18, widthPct: 100, heightPct: 100, shrink: 6, fontPct: 100 },
-    voice: { enabled: true, tone: 'soft', pitch: 220, timbre: 2600, volume: 0.22, every: 3, len: 90, mic: '' },
+    voice: { enabled: true, tone: 'soft', pitch: 220, timbre: 2600, volume: 0.22, every: 3, len: 90, mic: '', punct: 'rich', punctBang: true, punctEllipsis: true, tilde: true, zhOnly: true, fixRules: '', autoListen: false, autoSend: true, autoPause: 600, autoSens: 60, holdSeconds: 3 },
     historyCfg: {
       enabled: true, count: 3, anchor: 'top-left', offsetX: 40, offsetY: 40,
       widthPct: 40, maxHeightPct: 35, gap: 8, align: 'left',
@@ -566,6 +566,11 @@
         updateOut(el.dataset.path);
         if (el.dataset.path === 'fit.enabled') updateFitUI();
         if (el.dataset.path === 'portrait.smartLock') updateLockUI();
+        if (el.dataset.path === 'voice.autoListen') {
+          if (el.checked) alStart(); else alStop();
+        }
+        if (el.dataset.path === 'voice.mic' && al.active) { alStop(); alStart(); }
+        if (el.dataset.path === 'voice.autoSens') alShowThr();
 
         // 两个立绘不能选同一层级：撞了就互换
         if (el.dataset.path === 'portrait.z' || el.dataset.path === 'portrait2.z') {
@@ -1039,6 +1044,190 @@
 
 
 
+
+  /* ---------------- 自动监听（连续识别） ---------------- */
+
+  var al = { active: false, stream: null, ctx: null, src: null, proc: null,
+             calib: [], calibrating: false, noise: 0.008, pre: [], chunks: [],
+             speech: false, silence: 0, speechMs: 0 };
+
+  function alRms(buf) {
+    var s = 0;
+    for (var i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+    return Math.sqrt(s / buf.length);
+  }
+
+  function alMeter(rms) {
+    var el = $('alMeterFill');
+    if (el) el.style.width = Math.round(Math.max(0, Math.min(1, rms * 7)) * 100) + '%';
+  }
+
+  function alStatus(t) {
+    var el = $('alStatus');
+    if (el) el.textContent = t;
+  }
+
+  function alStop() {
+    if (!al.active && !al.stream) return;
+    al.active = false;
+    try { if (al.proc) al.proc.disconnect(); } catch (e) {}
+    try { if (al.src) al.src.disconnect(); } catch (e) {}
+    try { if (al.stream) al.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    try { if (al.ctx) al.ctx.close(); } catch (e) {}
+    al.stream = null; al.ctx = null; al.proc = null; al.src = null;
+    al.speech = false; al.chunks = []; al.pre = []; al.calibrating = false;
+    alMeter(0);
+    alStatus('自动监听：未开启');
+    alShowThr();
+  }
+
+  async function alStart() {
+    if (al.active) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('这个浏览器不支持录音'); return; }
+    var mic = (state && state.voice && state.voice.mic) || '';
+    var audioC = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
+    if (mic) audioC.deviceId = { exact: mic };
+    var st;
+    try {
+      st = await navigator.mediaDevices.getUserMedia({ audio: audioC });
+    } catch (e) {
+      if (mic) {
+        try { st = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+        catch (e2) { toast('打不开麦克风：' + ((e2 && e2.message) || e2)); return; }
+      } else {
+        toast('打不开麦克风：' + ((e && e.message) || e));
+        return;
+      }
+    }
+    loadMics();
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    var ctx = new Ctx({ sampleRate: 16000 });
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
+    var src = ctx.createMediaStreamSource(st);
+    var proc = ctx.createScriptProcessor(2048, 1, 1);
+    al = { active: true, stream: st, ctx: ctx, src: src, proc: proc,
+           calib: [], calibrating: true, noise: 0.008, pre: [], chunks: [],
+           speech: false, silence: 0, speechMs: 0 };
+    proc.onaudioprocess = function (e) { alProcess(e); };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    alStatus('自动监听：校准底噪…');
+    alShowThr();
+  }
+
+  function alThreshold() {
+    var v = (state && state.voice) || {};
+    var raw = v.autoSens === undefined ? 60 : Number(v.autoSens);
+    var sens = Math.max(0, Math.min(100, raw));
+    // 0 = 最不灵敏（高出底噪 30dB 才触发），60（默认）= 约 14dB，100 = 最灵敏（3dB）
+    var marginDb = 3 + (100 - sens) * 0.27;
+    var factor = Math.pow(10, marginDb / 20);
+    // 灵敏度越低，需要持续更久才算开始说话（防键盘、咳嗽这类短促声）
+    var onsetMs = 100 + (100 - sens) * 1.6;
+    return { thr: Math.max(0.0015, al.noise) * factor, factor: factor,
+             sens: sens, onsetMs: onsetMs };
+  }
+
+  function alShowThr() {
+    var el = $('alThr');
+    if (!el) return;
+    if (!al.active || al.calibrating) { el.textContent = '当前阈值：—'; return; }
+    var t = alThreshold();
+    el.textContent = '当前阈值：' + (20 * Math.log10(t.thr)).toFixed(1) + ' dBFS（灵敏度 ' + Math.round(t.sens) + '）';
+  }
+
+  function alProcess(e) {
+    if (!al.active) return;
+    var buf = e.inputBuffer.getChannelData(0);
+    var rms = alRms(buf);
+    alMeter(rms);
+    var frameMs = Math.round(2048 / (al.ctx ? al.ctx.sampleRate : 16000) * 1000);
+    var v = (state && state.voice) || {};
+    var pauseMs = Math.max(300, Number(v.autoPause) || 600);
+    var sens = v.autoSens === undefined ? 60 : Number(v.autoSens);
+    var copy = new Float32Array(buf.length);
+    copy.set(buf);
+    if (al.calibrating) {
+      al.calib.push(rms);
+      if (al.calib.length >= 5) {
+        var sorted = al.calib.slice().sort(function (a, b) { return a - b; });
+        al.noise = sorted[Math.floor(sorted.length / 2)] || 0;
+        al.calibrating = false;
+        alStatus('自动监听：监听中…');
+        alShowThr();
+      }
+      return;
+    }
+    var tc = alThreshold();
+    var thr = tc.thr;
+    if (!al.speech) {
+      al.pre.push(copy);
+      if (al.pre.length > 12) al.pre.shift();
+      // 不讲话时慢慢跟随环境底噪（上来慢、下去快，避免被一声咳嗽抬高）
+      if (rms < thr) {
+        al.noise = al.noise * 0.992 + rms * 0.008;
+        if (rms < al.noise) al.noise = al.noise * 0.98 + rms * 0.02;
+      }
+      // 要连续超过阈值一小段时间才认为开始说话，短促的键盘声/咳嗽不算
+      if (rms > thr) {
+        al.overMs = (al.overMs || 0) + frameMs;
+      } else {
+        al.overMs = 0;
+      }
+      if (al.overMs >= tc.onsetMs) {
+        al.speech = true;
+        al.overMs = 0;
+        al.silence = 0;
+        al.speechMs = 0;
+        al.chunks = al.pre.slice();
+        al.pre = [];
+        alStatus('自动监听：正在说话…');
+      }
+      return;
+    }
+    al.chunks.push(copy);
+    al.speechMs += frameMs;
+    if (rms < thr * 0.7) al.silence += frameMs; else al.silence = 0;
+    if (al.silence >= pauseMs || al.speechMs >= 15000) alFinish();
+  }
+
+  function alFinish() {
+    if (!al.speech) return;
+    al.speech = false;
+    var speechMs = al.speechMs || 0;
+    var chunks = al.chunks; al.chunks = []; al.silence = 0; al.speechMs = 0; al.overMs = 0;
+    var sr = al.ctx ? al.ctx.sampleRate : 16000;
+    var samples = mergeFloat(chunks);
+    // 真正说出来的时间太短（咳嗽、碰桌子）就不送识别
+    if (speechMs < 200 || samples.length < sr * 0.2) { alStatus('自动监听：监听中…'); return; }
+    var wav = encodeWav16(samples, sr);
+    alStatus('自动监听：识别中…');
+    api('/api/asr', { audio: bufToB64(wav) }).then(function (res) {
+      return res.json().then(
+        function (d) { return { httpOk: res.ok, d: d || {} }; },
+        function () { return { httpOk: false, d: {} }; });
+    }).then(function (r) {
+      var d = r.d || {};
+      var text = String(d.text || '').trim();
+      if (r.httpOk && d.ok && text) {
+        var v = (state && state.voice) || {};
+        if (v.autoSend === false) {
+          var secs = Number(v.holdSeconds) || 3;
+          api('/api/quick-show', { text: text, seconds: secs });
+          toast('识别结果已放进快捷输入条，' + secs + ' 秒后自动发送');
+        } else {
+          composer.value = text;
+          updateCount();
+          send();
+          toast('自动发送：' + text.slice(0, 24));
+        }
+      }
+      if (al.active) alStatus('自动监听：监听中…');
+    }).catch(function () {
+      if (al.active) alStatus('自动监听：监听中…');
+    });
+  }
+
   /* ---------------- 麦克风列表 ---------------- */
 
   function loadMics() {
@@ -1110,7 +1299,7 @@
   function stopVoice() {
     if (!vr.active) return;
     vr.active = false;
-    var wasAuto = !!vr.autoSend;
+    var mode = vr.mode || '';
     var chunks = vr.chunks.slice();
     var sr = vr.ctx ? vr.ctx.sampleRate : 16000;
     try { vr.proc.disconnect(); } catch (e) {}
@@ -1121,8 +1310,9 @@
     var samples = mergeFloat(chunks);
     if (samples.length < 1600) { toast('说话时间太短'); return; }
     var wav = encodeWav16(samples, sr);
+    api('/api/voice-state', { recording: false });
     toast('识别中…');
-    api('/api/asr', { audio: bufToB64(wav) }).then(function (res) {
+    api('/api/asr', { audio: bufToB64(wav), quickbar: mode === 'quickbar' }).then(function (res) {
       return res.json().then(
         function (d) { return { httpOk: res.ok, d: d || {} }; },
         function () { return { httpOk: false, d: {} }; }
@@ -1132,12 +1322,12 @@
       if (r.httpOk && d.ok) {
         var text = String(d.text || '').trim();
         if (!text) { toast('没听清，再说一次'); return; }
-        composer.value = (composer.value || '') + text;
-        updateCount();
-        if (wasAuto) {
-          send();
-          toast('已发送：' + text.slice(0, 24));
+        if (mode === 'quickbar') {
+          // 文字已经放进快捷输入条，再按一下语音快捷键就发送并关闭
+          toast('已识别，再按一下语音快捷键发送');
         } else {
+          composer.value = (composer.value || '') + text;
+          updateCount();
           composer.focus();
           toast('已识别：' + text.slice(0, 24));
         }
@@ -1147,12 +1337,18 @@
     }).catch(function () { toast('识别失败：连不上服务'); });
   }
 
-  async function toggleVoice(autoSend) {
+  async function toggleVoice(mode) {
+    if (state && state.voice && state.voice.autoListen) {
+      toast('自动监听已开启，请先关掉自动监听');
+      return;
+    }
+    if (vr.starting) return;           // 正在打开麦克风时忽略连按
     if (vr.active) { stopVoice(); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('这个浏览器不支持录音'); return; }
     var mic = (state && state.voice && state.voice.mic) || '';
     var audioC = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
     if (mic) audioC.deviceId = { exact: mic };
+    vr.starting = true;
     var st;
     try {
       st = await navigator.mediaDevices.getUserMedia({ audio: audioC });
@@ -1160,12 +1356,14 @@
       if (mic) {
         // 设备可能被拔掉了，退回系统默认再试一次
         try { st = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
-        catch (e2) { toast('打不开麦克风：' + ((e2 && e2.message) || e2)); return; }
+        catch (e2) { vr.starting = false; toast('打不开麦克风：' + ((e2 && e2.message) || e2)); return; }
       } else {
+        vr.starting = false;
         toast('打不开麦克风：' + ((e && e.message) || e));
         return;
       }
     }
+    if (!st) { vr.starting = false; return; }
     loadMics();
     var Ctx = window.AudioContext || window.webkitAudioContext;
     var ctx = new Ctx({ sampleRate: 16000 });
@@ -1176,7 +1374,8 @@
     proc.onaudioprocess = function (e) { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
     src.connect(proc);
     proc.connect(ctx.destination);
-    vr = { ctx: ctx, stream: st, proc: proc, src: src, chunks: chunks, active: true, autoSend: !!autoSend };
+    vr = { ctx: ctx, stream: st, proc: proc, src: src, chunks: chunks, active: true, mode: mode || '', starting: false };
+    api('/api/voice-state', { recording: true });
     voiceBtnUi(true);
     toast('开始说话，再点一次结束');
     // 最长录 60 秒，防止忘关
@@ -1231,6 +1430,8 @@
     loadPortraitSets();
     refreshConfigList();
     loadMics();
+    api('/api/voice-state', { reset: true });
+    setTimeout(function () { if (state && state.voice && state.voice.autoListen) alStart(); else alShowThr(); }, 400);
     lastSent = state.text || '';
     updateRewrite();
     setTopmostUI(!!state.topmost);
@@ -1304,7 +1505,7 @@
               lastVoiceToken = d.voiceToken;
             } else if (d.voiceToken !== lastVoiceToken) {
               lastVoiceToken = d.voiceToken;
-              toggleVoice(true);
+              toggleVoice('quickbar');
             }
           }
           if (state && typeof d.offsetX === 'number' && Date.now() - lastPostAt > 400) {

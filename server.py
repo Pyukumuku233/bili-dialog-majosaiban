@@ -26,6 +26,7 @@
 
 import ctypes
 import json
+import re
 import os
 import queue
 import subprocess
@@ -127,7 +128,7 @@ DEFAULTS = {
     "scale": 1.0,
     "portraitSet": "",
     "emotion": "平静",
-    "voice": {"enabled": True, "tone": "soft", "pitch": 220, "timbre": 2600, "volume": 0.22, "every": 3, "len": 90, "mic": ""},
+    "voice": {"enabled": True, "tone": "soft", "pitch": 220, "timbre": 2600, "volume": 0.22, "every": 3, "len": 90, "mic": "", "punct": "rich", "punctBang": True, "punctEllipsis": True, "tilde": True, "zhOnly": True, "fixRules": "", "autoListen": False, "autoSend": True, "autoPause": 600, "autoSens": 60, "holdSeconds": 3},
     "emotionRules": {
         "endFirst": True,
         "list": [
@@ -337,12 +338,140 @@ def snapshot():
         return json.loads(json.dumps(STATE))
 
 
-def trigger_voice():
-    """语音快捷键：让控制窗口开始/结束录音。"""
+VOICE_STATE = {"phase": "idle", "since": 0.0}   # idle / recording / waiting / preview
+VOICE_WAIT_TIMEOUT = 4.0   # 停止录音后等识别结果的超时（超时就认为这次作废）
+
+
+def _voice_set(phase):
+    VOICE_STATE["phase"] = phase
+    VOICE_STATE["since"] = time.time()
+
+
+def _voice_token():
     with STATE_LOCK:
         STATE["voiceToken"] = int(STATE.get("voiceToken") or 0) + 1
         broadcast()
     save_state()
+
+
+_ENG_PHRASES = [
+    ("thank you", "谢谢"), ("thanks a lot", "非常感谢"), ("good morning", "早上好"),
+    ("good night", "晚安"), ("good evening", "晚上好"), ("excuse me", "打扰一下"),
+    ("no problem", "没问题"), ("bye bye", "拜拜"), ("see you", "再见"),
+    ("oh my god", "我的天"), ("let's go", "走吧"), ("come on", "来吧"),
+    ("i love you", "我爱你"), ("love you", "爱你"), ("i'm sorry", "对不起"),
+    ("not bad", "不错"), ("of course", "当然"), ("what the", "什么"),
+]
+_ENG_WORDS = {
+    "hello": "你好", "hi": "嗨", "hey": "嘿", "ok": "好的", "okay": "好的",
+    "yes": "是的", "yeah": "耶", "yep": "是的", "no": "不", "nope": "不",
+    "sorry": "对不起", "thanks": "谢谢", "thank": "谢谢", "please": "请",
+    "bye": "拜拜", "wow": "哇", "oh": "哦", "ah": "啊", "eh": "诶", "uh": "嗯",
+    "um": "嗯", "hmm": "嗯", "haha": "哈哈", "hehe": "嘿嘿", "lol": "哈哈",
+    "good": "好", "great": "太棒了", "nice": "不错", "cool": "酷", "sure": "好",
+    "really": "真的", "maybe": "也许", "whatever": "随便", "wait": "等等",
+    "stop": "停下", "help": "救命", "baby": "宝贝", "dear": "亲爱的",
+    "love": "爱", "guys": "各位", "team": "大家", "go": "走", "come": "来",
+    "run": "跑", "what": "什么", "why": "为什么", "how": "怎么", "who": "谁",
+    "where": "哪里", "when": "什么时候", "again": "再一次", "one": "一",
+    "two": "二", "three": "三", "one two three": "一二三", "god": "天哪",
+    "damn": "可恶", "shit": "靠", "fuck": "靠", "hello there": "你好",
+    "morning": "早上好", "night": "晚上", "day": "天", "today": "今天",
+    "tomorrow": "明天", "yesterday": "昨天", "now": "现在", "here": "这里",
+    "there": "那里", "this": "这个", "that": "那个", "it": "", "is": "",
+    "are": "", "am": "", "the": "", "a": "", "an": "", "to": "", "of": "",
+    "in": "", "on": "", "at": "", "and": "", "or": "", "but": "", "with": "",
+    "for": "", "you": "", "i": "", "me": "", "my": "", "we": "", "he": "", "she": "",
+}
+_ZH_PUNCT = "，。！？、；：,.!?;:"
+
+
+def apply_zh_only(text):
+    """只保留中文：常见英文转中文，剩下的英文直接去掉；整句没有中文就返回空。"""
+    t = text or ""
+    low = t.lower()
+    for en, zh in _ENG_PHRASES:
+        if en in low:
+            low = re.sub(r"\b" + re.escape(en) + r"\b", zh, low)
+    for en, zh in sorted(_ENG_WORDS.items(), key=lambda kv: -len(kv[0])):
+        if en and en in low:
+            low = re.sub(r"\b" + re.escape(en) + r"\b", zh, low)
+    # 剩下没收录的英文单词直接去掉
+    low = re.sub(r"[A-Za-z]+", "", low)
+    low = re.sub(r"\s+", "", low)
+    # 清理空标点
+    low = re.sub(r"[，,]([，,。.])", r"\1", low)
+    # 只合并空的逗号/句号，不要动「！！」「……」「？！」这些有意义的重复
+    low = re.sub(r"([，。、；：,:;])\1+", r"\1", low)
+    low = low.strip(" ，,、；;:.")
+    if not re.search(r"[\u4e00-\u9fff0-9]", low):
+        return ""
+    return low
+
+
+def apply_fix_rules(text):
+    """把语音识别里容易混的专有名词纠正回来（按「纠错词表」）。"""
+    t = text or ""
+    try:
+        with STATE_LOCK:
+            rules = str((STATE.get("voice") or {}).get("fixRules") or "")
+    except Exception:
+        rules = ""
+    for line in rules.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        for sep in ("→", "->", "=>", "＝", "=", "：", ":"):
+            if sep in line:
+                wrong, right = line.split(sep, 1)
+                wrong, right = wrong.strip(), right.strip()
+                if wrong and right and wrong != right:
+                    if wrong.startswith("re:"):
+                        try:
+                            t = re.sub(wrong[3:], right, t)
+                        except Exception:
+                            pass
+                    else:
+                        t = t.replace(wrong, right)
+                break
+    return t
+
+
+def trigger_voice():
+    """语音快捷键：
+    idle      -> 弹出快捷输入框并开始录音
+    recording -> 停止录音、等识别结果
+    preview   -> 把快捷输入框里的文字发出去并关闭输入框
+    连续乱按也不能卡死：等待识别超过 VOICE_WAIT_TIMEOUT 就当作 idle
+    """
+    now = time.time()
+    # 连按的抖动（400ms 内）直接忽略，避免页面录音状态和服务端状态错位
+    if now - VOICE_STATE.get("last_press", 0.0) < 0.4:
+        return
+    VOICE_STATE["last_press"] = now
+    with STATE_LOCK:
+        if (STATE.get("voice") or {}).get("autoListen"):
+            return   # 自动监听开启时，语音快捷键停用
+    phase = VOICE_STATE.get("phase", "idle")
+    if phase == "waiting":
+        if time.time() - VOICE_STATE.get("since", 0.0) < VOICE_WAIT_TIMEOUT:
+            return
+        phase = "idle"
+        _voice_set("idle")
+    if phase == "preview":
+        _voice_set("idle")
+        if QUICKBAR:
+            QUICKBAR.submit_current()
+        return
+    if phase == "recording":
+        _voice_set("waiting")
+        _voice_token()
+        return
+    # idle：弹出输入框 + 开始录音
+    if QUICKBAR:
+        QUICKBAR.show()
+    _voice_set("recording")
+    _voice_token()
 
 
 def detect_emotion(text):
@@ -509,6 +638,11 @@ def launch_app_window(url):
         "--no-default-browser-check",
         "--disable-sync",
         "--disable-features=Translate,msEdgeSidebarV2,msEdgeCollections",
+        # 控制窗口被别的程序挡住/最小化时也不要冻结或降频：
+        # 语音快捷键要靠这个页面的 JS 去录音，被节流了就按了没反应
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
     ]
     if profile:
         args.append("--user-data-dir=" + profile)
@@ -648,9 +782,28 @@ class QuickBar(threading.Thread):
         self.visible = False
         self.prev_hwnd = 0
         self._shown_at = 0.0
+        self._auto_at = 0.0
 
     def show(self, text=None):
         self.requests.put(text if text else "")
+
+    def set_text(self, text):
+        """把文字放进输入条（不自动发送），并保持输入条打开。"""
+        self.requests.put(("__set__", text or ""))
+
+    def submit_current(self):
+        """把当前输入条里的文字发送出去并关闭。"""
+        self.requests.put("__submit__")
+
+    def show_auto(self, text, seconds=3.0):
+        """显示识别结果，几秒后自动发送（按 Esc 或开始编辑可取消）。"""
+        self.requests.put(("__show_auto__", text or "", float(seconds or 3.0)))
+
+    def has_text(self):
+        try:
+            return bool(self.entry and self.entry.get().strip())
+        except Exception:
+            return False
 
     def toggle(self):
         self.requests.put("__toggle__")
@@ -688,9 +841,10 @@ class QuickBar(threading.Thread):
             self.hint = hint
 
             self.entry.bind("<Return>", self._submit)
+            self.entry.bind("<KeyRelease>", self._cancel_auto, add="+")
             self.entry.bind("<KP_Enter>", self._submit)
-            self.root.bind("<Escape>", lambda _e: self.hide(True, "esc"))
-            self.entry.bind("<Escape>", lambda _e: self.hide(True, "esc"))
+            self.root.bind("<Escape>", self._cancel)
+            self.entry.bind("<Escape>", self._cancel)
 
             self.root.after(60, self._poll)
             self.root.mainloop()
@@ -708,11 +862,37 @@ class QuickBar(threading.Thread):
                     else:
                         self._popup()
                     continue
+                if item == "__submit__":
+                    self._submit()
+                    continue
+                if isinstance(item, tuple) and item and item[0] == "__show_auto__":
+                    self._popup()
+                    self.entry.delete(0, "end")
+                    self.entry.insert(0, item[1] or "")
+                    try:
+                        self._auto_at = time.time() + max(0.5, float(item[2] or 3))
+                    except Exception:
+                        self._auto_at = time.time() + 3
+                    self.root.after(80, self._focus_entry)
+                    continue
+                if isinstance(item, tuple) and item and item[0] == "__set__":
+                    self._popup()
+                    self.entry.delete(0, "end")
+                    self.entry.insert(0, item[1] or "")
+                    self.root.after(80, self._focus_entry)
+                    continue
                 self._popup()
                 if item:
                     self.entry.insert(0, item)
                     self.root.after(180, lambda: self.entry.event_generate("<Return>"))
         except queue.Empty:
+            pass
+        # 自动发送倒计时
+        try:
+            if self.visible and self._auto_at and time.time() >= self._auto_at:
+                self._auto_at = 0.0
+                self._submit()
+        except Exception:
             pass
         try:
             self.root.after(60, self._poll)
@@ -788,6 +968,8 @@ class QuickBar(threading.Thread):
         return x, y
 
     def hide(self, restore=False, reason=""):
+        VOICE_STATE["phase"] = "idle"
+        VOICE_STATE["since"] = time.time()
         try:
             if not self.root:
                 return
@@ -802,13 +984,23 @@ class QuickBar(threading.Thread):
         except Exception:
             pass
 
+    def _cancel_auto(self, _event=None):
+        self._auto_at = 0.0
+
     def _submit(self, _event=None):
+        self._auto_at = 0.0
         text = self.entry.get().strip()
         self.entry.delete(0, "end")
         log("quick bar submit: %r" % text[:60])
+        VOICE_STATE["phase"] = "idle"
         self.hide(True, "submit")
         if text:
             send_text(text)
+
+    def _cancel(self, _event=None):
+        self._auto_at = 0.0
+        VOICE_STATE["phase"] = "idle"
+        self.hide(True, "esc")
 
 
 class HotkeyThread(threading.Thread):
@@ -1224,6 +1416,17 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         body = self._body()
 
+        if path == "/api/voice-state":
+            if body.get("reset"):
+                _voice_set("idle")
+            else:
+                rec = bool(body.get("recording"))
+                if rec:
+                    _voice_set("recording")
+                elif VOICE_STATE.get("phase") == "recording":
+                    _voice_set("waiting")
+            return self._json({"ok": True, "phase": VOICE_STATE.get("phase", "idle")})
+
         if path == "/api/asr":
             try:
                 import asr
@@ -1233,13 +1436,37 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(audio, str) or not audio:
                 return self._error(400, "没有收到音频")
             try:
-                text = asr.transcribe_b64(audio)
+                with STATE_LOCK:
+                    vo = dict(STATE.get("voice") or {})
+                punct_mode = str(vo.get("punct") or "rich")
+                text = asr.transcribe_b64(audio, punct_mode,
+                                          bool(vo.get("punctBang", True)),
+                                          bool(vo.get("punctEllipsis", True)),
+                                          bool(vo.get("tilde", True)))
             except asr.NotReady as e:
                 return self._error(409, str(e))
             except Exception as e:
                 log("asr error: %s" % e)
                 return self._error(500, "语音识别失败")
-            return self._json({"ok": True, "text": text})
+            try:
+                text = apply_fix_rules(text)
+                if bool(vo.get("zhOnly", True)):
+                    text = apply_zh_only(text)
+            except Exception:
+                pass
+            quick = bool(body.get("quickbar"))
+            if quick:
+                text = (text or "").strip()
+                if text:
+                    _voice_set("preview")
+                    if QUICKBAR:
+                        QUICKBAR.set_text(text)
+                else:
+                    VOICE_STATE["phase"] = "idle"
+                    if QUICKBAR:
+                        QUICKBAR.hide(False, "voice empty")
+            log("asr:", len(text or ""), "chars", "quickbar" if quick else "")
+            return self._json({"ok": True, "text": text, "quickbar": quick})
 
         if path == "/api/configs/save":
             name = config_name(body.get("name"))
@@ -1303,6 +1530,15 @@ class Handler(BaseHTTPRequestHandler):
                 broadcast()
             return self._json({"ok": True, "capturing": on})
 
+        if path == "/api/quick-show":
+            text = str(body.get("text") or "").strip()
+            try:
+                secs = float(body.get("seconds") or 3)
+            except (TypeError, ValueError):
+                secs = 3.0
+            if QUICKBAR:
+                QUICKBAR.show_auto(text, secs)
+            return self._json({"ok": True})
         if path == "/api/quick":
             if QUICKBAR:
                 QUICKBAR.toggle()
@@ -1430,6 +1666,16 @@ def main():
 
     if open_window:
         threading.Timer(0.5, lambda: launch_app_window(url)).start()
+
+    # 后台预热语音识别模型（不影响启动速度）
+    def _asr_warmup():
+        try:
+            import asr
+            asr.warmup()
+            log("asr warmup done")
+        except Exception:
+            pass
+    threading.Thread(target=_asr_warmup, daemon=True).start()
 
     if STATE.get("topmost"):
         threading.Thread(target=lambda: set_topmost(True, 25, 0.4), daemon=True).start()
